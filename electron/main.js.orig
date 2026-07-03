@@ -1,0 +1,130 @@
+const { app, BrowserWindow, ipcMain } = require('electron');
+const path = require('path');
+const { exec, spawn } = require('child_process');
+const { getHardwareStats } = require('./hardwareMonitor');
+
+let mainWindow;
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1250,
+    height: 850,
+    frame: false,
+    backgroundColor: '#09090b',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  });
+
+  if (process.env.NODE_ENV === 'development') {
+    mainWindow.loadURL('http://localhost:5173');
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+
+  setInterval(async () => {
+    const stats = await getHardwareStats();
+    if (stats && mainWindow) {
+      mainWindow.webContents.send('hardware-update', stats);
+    }
+  }, 1000);
+}
+
+app.whenReady().then(createWindow);
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+function sendLogToFrontend(message) {
+  if (mainWindow) mainWindow.webContents.send('log-update', message);
+}
+
+function runCommandSilently(command) {
+  return new Promise((resolve) => {
+    exec(command, (error, stdout) => resolve(stdout ? stdout.trim() : ''));
+  });
+}
+
+function runCommandWithProgress(cmd, args) {
+  return new Promise((resolve) => {
+    sendLogToFrontend(`\n[INICIANDO]: ${cmd} ${args.join(' ')}`);
+    const process = spawn('cmd.exe', ['/c', cmd, ...args], { shell: true });
+    process.stdout.on('data', (data) => sendLogToFrontend(data.toString().trim()));
+    process.stderr.on('data', (data) => sendLogToFrontend(`[Aviso]: ${data.toString().trim()}`));
+    process.on('close', () => {
+      sendLogToFrontend(`[CONCLUÍDO]: Operação finalizada.`);
+      resolve();
+    });
+  });
+}
+
+// HANDLERS IPC DE CONTROLO DO WINDOWS
+ipcMain.handle('run-optimization', async (event, optimizationId, enabled) => {
+  try {
+    switch (optimizationId) {
+      // RECURSO NATIVO: RAM BOOSTER (Limpeza forçada de Working Sets)
+      case 'clean_ram_now':
+        sendLogToFrontend('A disparar otimização forçada de memória ativa RAM...');
+        await runCommandSilently('powershell -Command "Get-Process | ForEach-Object { try { $_.EmptyWorkingSet() } catch {} }"');
+        sendLogToFrontend('[SUCESSO]: Memória RAM em cache standby e working sets limpos com sucesso.');
+        return { success: true, message: 'Memória otimizada!' };
+
+      // RECURSO NATIVO: LIMPEZA PROFUNDA DE LIXO DO WINDOWS
+      case 'deep_clean_junk':
+        sendLogToFrontend('A esvaziar pastas temporárias, ficheiros de paginação e lixo de atualizações...');
+        await runCommandSilently('del /q /f /s %TEMP%\\*');
+        await runCommandSilently('del /q /f /s C:\\Windows\\Temp\\*');
+        await runCommandSilently('powershell -Command "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"');
+        sendLogToFrontend('[SUCESSO]: Limpeza de arquivos temporários e Reciclagem concluída!');
+        return { success: true, message: 'Lixo do sistema eliminado!' };
+
+      // RECURSO NATIVO: DESINSTALAÇÃO FORÇADA DE APLICATIVO (Utiliza o nome ou ID)
+      case 'uninstall_software':
+        // O parâmetro 'enabled' aqui vai carregar a string com o Nome/ID do programa enviado do Frontend
+        const softwareTarget = enabled; 
+        sendLogToFrontend(`A iniciar remoção forçada e silenciosa de: ${softwareTarget}...`);
+        runCommandWithProgress('winget', ['uninstall', '--name', `"${softwareTarget}"`, '--silent', '--force']);
+        return { success: true, message: 'Processo de desinstalação enviado para o sistema operacional.' };
+
+      // RECURSO NATIVO: PROGRAMAS INICIAIS (DESATIVAR TELEMETRIA DO BOOT)
+      case 'optimize_boot':
+        await runCommandSilently('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "OneDrive" /f');
+        sendLogToFrontend('[SUCESSO]: Configurações de aplicações indesejadas no boot otimizadas.');
+        return { success: true, message: 'Arranque otimizado!' };
+
+      // Mantém os cases anteriores de otimização aqui (optimize_storage, tcp_nodelay, winget_install_etc...)
+      default:// Adiciona este case dentro do switch principal do seu ipcMain.handle('run-optimization', ...)
+          case 'get-installed-apps':
+            try {
+              // Executa o comando winget list para coletar tudo de forma limpa
+              const rawList = await runCommandSilently('winget list --accept-source-agreements');
+              
+              // Processamento do texto para transformar em Array JSON estruturado
+              const lines = rawList.split('\n').slice(2); // Pula o cabeçalho descritivo do Winget
+              const apps = lines.map(line => {
+                // O winget separa as colunas por múltiplos espaços. Vamos capturar as duas primeiras colunas.
+                const parts = line.split(/\s{2,}/);
+                if (parts[0] && parts[1] && !parts[0].startsWith('---')) {
+                  return { name: parts[0].trim(), id: parts[1].trim() };
+                }
+                return null;
+              }).filter(app => app !== null);
+
+              return { success: true, apps };
+            } catch (err) {
+              return { success: false, error: 'Falha ao mapear programas instalados.' };
+            }
+
+          case 'uninstall_software_by_id':
+            // enabled aqui receberá o ID exato do programa clicado na lista do React
+            const appId = enabled;
+            sendLogToFrontend(`\n[REMOÇÃO FORÇADA]: Iniciando desinstalação de ${appId}...`);
+            runCommandWithProgress('winget', ['uninstall', '--id', `"${appId}"`, '--silent', '--force']);
+            return { success: true, message: 'Comando de desinstalação bruta enviado ao Windows.' };
+        
+        return { success: true, message: 'Comando executado.' };
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
