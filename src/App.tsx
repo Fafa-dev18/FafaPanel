@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Zap, Package, Trash2, Activity } from 'lucide-react';
 import Optimizer from './Optimizer';
 import SoftwareManager from './SoftwareManager';
@@ -11,10 +11,17 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loadingApps, setLoadingApps] = useState(false);
 
+  // OTIMIZAÇÃO: useRef para evitar múltiplos listeners
+  const hardwareListenerRef = useRef(false);
+
   useEffect(() => {
-    window.electronAPI?.onHardwareData((data) => {
-      setHardware(data);
-    });
+    // OTIMIZAÇÃO: Listener único, não duplicado
+    if (!hardwareListenerRef.current) {
+      hardwareListenerRef.current = true;
+      window.electronAPI?.onHardwareData((data) => {
+        setHardware(data);
+      });
+    }
   }, []);
 
   const fetchInstalledApps = async () => {
@@ -25,7 +32,7 @@ export default function App() {
         setInstalledApps(result.apps);
       }
     } catch (err) {
-      console.error(err);
+      console.error('[FafaPanel] Erro ao carregar apps:', err);
     } finally {
       setLoadingApps(false);
     }
@@ -38,21 +45,28 @@ export default function App() {
   }, [activeTab]);
 
   const handleRowUninstall = async (id: string) => {
-    if (window.confirm(`Deseja realmente remover o aplicativo com ID "${id}"?`)) {
+    if (window.confirm(`Deseja remover o aplicativo "${id}"?`)) {
       await window.electronAPI.runOptimization('uninstall_software_by_id', id);
       setTimeout(fetchInstalledApps, 3000);
     }
   };
 
-  const filteredApps = installedApps.filter((app) => app.name.toLowerCase().includes(searchQuery.toLowerCase()) || app.id.toLowerCase().includes(searchQuery.toLowerCase()));
+  // OTIMIZAÇÃO: useMemo para evitar re-filtro desnecessário
+  const filteredApps = useMemo(() => 
+    installedApps.filter((app) => 
+      app.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+      app.id.toLowerCase().includes(searchQuery.toLowerCase())
+    ),
+    [installedApps, searchQuery]
+  );
 
   return (
     <div className="flex h-screen bg-zinc-950 text-zinc-100">
       {/* SIDEBAR */}
       <aside className="w-64 bg-zinc-900 border-r border-zinc-800 flex flex-col">
         <div className="p-6 border-b border-zinc-800">
-          <h1 className="text-2xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-orange-400">DogOptimizer</h1>
-          <p className="text-xs text-zinc-500 mt-1">v1.0.0 • Windows Optimizer</p>
+          <h1 className="text-2xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-orange-400">FafaPanel</h1>
+          <p className="text-xs text-zinc-500 mt-1">v1.0.0 • Otimizador Windows</p>
         </div>
 
         <nav className="flex-1 p-4 space-y-2">
@@ -99,7 +113,7 @@ export default function App() {
             <div className="space-y-8">
               <div>
                 <h2 className="text-3xl font-bold tracking-tight mb-2">Dashboard do Sistema</h2>
-                <p className="text-zinc-400">Monitore em tempo real o desempenho do seu computador</p>
+                <p className="text-zinc-400">Monitoramento em tempo real (atualiza a cada 3 segundos para otimizar CPU)</p>
               </div>
 
               {hardware ? (
@@ -153,7 +167,9 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-12 text-center text-zinc-500">Aguardando dados de hardware...</div>
+                <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-12 text-center text-zinc-500 animate-pulse">
+                  ⏳ Carregando dados de hardware...
+                </div>
               )}
             </div>
           )}
@@ -169,23 +185,23 @@ export default function App() {
             <div className="space-y-6">
               <div>
                 <h2 className="text-3xl font-bold tracking-tight mb-2 flex items-center gap-2">
-                  <Trash2 className="text-red-500 w-7 h-7" /> Desinstalador de Softwares
+                  <Trash2 className="text-red-500 w-7 h-7" /> Desinstalador
                 </h2>
-                <p className="text-zinc-400">Remova aplicativos instalados no seu computador</p>
+                <p className="text-zinc-400">Remova programas de forma segura</p>
               </div>
 
               <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
                 <div className="flex justify-between items-center mb-4">
                   <div>
-                    <h3 className="text-lg font-bold text-zinc-100">Lista de Programas Instalados</h3>
-                    <p className="text-xs text-zinc-400 mt-1">Total: {installedApps.length} aplicativos encontrados</p>
+                    <h3 className="text-lg font-bold text-zinc-100">Programas Instalados</h3>
+                    <p className="text-xs text-zinc-400 mt-1">Total: {installedApps.length} aplicativos</p>
                   </div>
                   <button
                     onClick={fetchInstalledApps}
                     disabled={loadingApps}
                     className="bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 px-4 py-2 rounded-lg text-xs font-mono transition text-zinc-300 disabled:opacity-50"
                   >
-                    {loadingApps ? 'Atualizando...' : 'Recarregar Lista 🔄'}
+                    {loadingApps ? 'Atualizando...' : 'Recarregar 🔄'}
                   </button>
                 </div>
 
@@ -200,9 +216,13 @@ export default function App() {
 
               <div className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
                 {loadingApps ? (
-                  <div className="text-center py-12 text-zinc-500 text-xs font-medium animate-pulse">Carregando lista de softwares...</div>
+                  <div className="text-center py-12 text-zinc-500 text-xs font-medium animate-pulse">
+                    ⏳ Carregando lista de softwares...
+                  </div>
                 ) : filteredApps.length === 0 ? (
-                  <div className="text-center py-12 text-zinc-600 text-xs font-mono">Nenhum aplicativo encontrado.</div>
+                  <div className="text-center py-12 text-zinc-600 text-xs font-mono">
+                    Nenhum aplicativo encontrado.
+                  </div>
                 ) : (
                   <div className="max-h-[600px] overflow-y-auto divide-y divide-zinc-800/60">
                     {filteredApps.map((app, idx) => (
